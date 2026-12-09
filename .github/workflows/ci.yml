@@ -1,0 +1,22 @@
+name: Lab 4 Campus Market Tests
+# 每次推送触发，实验分支和后续更改都能得到结果。
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Python unit and integration tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lab4/project
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v6
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # 项目及单元测试只使用标准库。unittest 从 tests 发现所有用例。
+      - name: Run all tests
+        run: python -m unittest discover -s tests -v

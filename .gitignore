@@ -5,6 +5,10 @@
 !/chat.txt
 !/lab2/
 !/lab3/
+!/lab4/
+/lab4/*
+!/lab4/project/
+!/.github/
 
 **/.DS_Store
 **/__pycache__/
