@@ -1,0 +1,100 @@
+name: Capture public Lab 4 Actions pages
+on:
+  push:
+    branches: [lab4-analysis]
+    paths: ['.github/workflows/capture-evidence.yml']
+
+# This browser reads two public github.com pages. No repository token is needed.
+permissions: {}
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Prepare browser
+        run: |
+          google-chrome --version
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/lab4-browser" playwright-core@1.55.0
+      - name: Capture the completed original run and job
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab4-evidence"
+          node <<'JS'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { execFileSync } = require('node:child_process');
+          const { chromium } = require(path.join(process.env.RUNNER_TEMP, 'lab4-browser/node_modules/playwright-core'));
+          const out = path.join(process.env.RUNNER_TEMP, 'lab4-evidence');
+          const base = 'https://github.com/hqzhao-debug/software-engineering-lab1/actions/runs/48219839664';
+          const pages = [['run', base], ['job', base + '/job/148016892478']];
+          const stepNames = ['Set up job', 'Check out project', 'Set up Python 3.12', 'Run all tests',
+                             'Post Set up Python 3.12', 'Post Check out project', 'Complete job'];
+          (async () => {
+            const browser = await chromium.launch({
+              executablePath: execFileSync('which', ['google-chrome'], { encoding: 'utf8' }).trim(),
+              headless: true
+            });
+            const context = await browser.newContext({
+              viewport: {width: 1440, height: 1020}, deviceScaleFactor: 1.25,
+              colorScheme: 'light', locale: 'en-US'
+            });
+            const summary = [];
+            try {
+              for (const [kind, url] of pages) {
+                const page = await context.newPage();
+                try {
+                  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+                  await page.getByText('Python unit and integration tests', {exact: false}).first()
+                    .waitFor({state:'visible', timeout: 12000}).catch(() => {});
+                  if (kind === 'job') {
+                    await page.getByText('Run all tests', {exact: true}).first()
+                      .waitFor({state:'visible', timeout: 12000}).catch(() => {});
+                  }
+                  await page.evaluate(() => document.fonts.ready);
+                  const body = await page.locator('body').innerText();
+                  const title = await page.title();
+                  if (response?.status() !== 200 || new URL(page.url()).origin !== 'https://github.com'
+                      || new URL(page.url()).pathname !== new URL(url).pathname
+                      || !/Python unit and integration tests|Lab 4 Campus Market Tests/i.test(body)) {
+                    throw Error('The final response did not contain the expected official Actions page');
+                  }
+                  // Preserve GitHub’s real layout, labels and icons. No injected HTML or image overlays.
+                  if (kind === 'job') {
+                    const first = page.getByText('Set up job', {exact: true}).first();
+                    const last = page.getByText('Complete job', {exact: true}).first();
+                    const a = await first.boundingBox({timeout:2000}).catch(() => null);
+                    const b = await last.boundingBox({timeout:2000}).catch(() => null);
+                    if (a && b && b.y + b.height > 995) {
+                      // Increase the viewport to include the original page header alongside all rows.
+                      await page.setViewportSize({width:1440, height:Math.min(1800, Math.ceil(b.y+b.height+80))});
+                    }
+                  }
+                  await page.screenshot({path:path.join(out, 'actions-' + kind + '.png'), animations:'disabled'});
+                  summary.push({
+                    kind, title, url:page.url(), http:response.status(),
+                    workflowText:/Lab 4 Campus Market Tests/i.test(body),
+                    jobText:/Python unit and integration tests/i.test(body),
+                    pushText:/\bpush(?:ed)?\b/i.test(body),
+                    successText:/\bsuccess(?:ful(?:ly)?)?\b|\bsucceeded\b/i.test(body),
+                    visibleStepNames:stepNames.filter(s=>body.split('\n').some(line=>line.trim()===s)),
+                    loginHint:/sign in to (?:view|see)/i.test(body)
+                  });
+                } catch (e) {
+                  summary.push({kind, url, error:String(e).slice(0,300)});
+                  process.exitCode = 1;
+                } finally { await page.close(); }
+              }
+            } finally {
+              fs.writeFileSync(path.join(out, 'public-page-summary.json'), JSON.stringify(summary,null,2));
+              await browser.close();
+            }
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          JS
+      - name: Save the original screenshots and public-page summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab4-official-page-images
+          path: ${{ runner.temp }}/lab4-evidence
+          if-no-files-found: error
+          retention-days: 1
